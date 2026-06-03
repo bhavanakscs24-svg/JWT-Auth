@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.log
+.DS_Store
+auth.json
+auth.json.backup
+ssl/
+*.key
+*.cert
+*.csr

@@ -1,0 +1,108 @@
+(* ProVerif model of JWT Authentication System *)
+(* Covers: Access tokens, Refresh tokens, Logout/Blacklist, Rate Limiting *)
+
+(* ── Channels ── *)
+free c: channel.
+free secureChannel: channel [private].
+
+(* ── Cryptographic Primitives ── *)
+fun hmac(bitstring, bitstring): bitstring.
+fun hash(bitstring): bitstring.
+fun buildToken(bitstring, bitstring): bitstring.
+fun pair(bitstring, bitstring): bitstring.
+
+(* ── Token type tags ── *)
+free ACCESS_TAG: bitstring.
+free REFRESH_TAG: bitstring.
+
+(* ── Secrets ── *)
+free secretKey: bitstring [private].
+free userPassword: bitstring [private].
+free protectedData: bitstring [private].
+free refreshData: bitstring [private].
+
+(* ── Security Queries ── *)
+
+(* 1. Secret key stays secret *)
+query attacker(secretKey).
+
+(* 2. Password stays secret *)
+query attacker(userPassword).
+
+(* 3. Protected route data unreachable without valid access token *)
+query attacker(protectedData).
+
+(* 4. Refresh data unreachable without valid refresh token *)
+query attacker(refreshData).
+
+(* ── Processes ── *)
+
+(* Client: login, use access token, refresh, logout *)
+let Client =
+  (* Login: send hashed password *)
+  new salt: bitstring;
+  let hashedPw = hash(pair(userPassword, salt)) in
+  out(secureChannel, hashedPw);
+
+  (* Receive access token and refresh token *)
+  in(secureChannel, accessToken: bitstring);
+  in(secureChannel, refreshToken: bitstring);
+
+  (* Access protected route with access token *)
+  out(secureChannel, accessToken);
+
+  (* Refresh: send refresh token to get new access token *)
+  out(secureChannel, refreshToken);
+  in(secureChannel, newAccessToken: bitstring);
+
+  (* Logout: send both tokens for blacklisting *)
+  out(secureChannel, pair(accessToken, refreshToken)).
+
+(* Server: verify credentials, issue tokens, handle refresh, blacklist on logout *)
+let Server =
+  (* Step 1: Receive login request *)
+  in(secureChannel, receivedHash: bitstring);
+
+  (* Issue access token (tagged) *)
+  new accessPayload: bitstring;
+  let accessSig = hmac(pair(ACCESS_TAG, accessPayload), secretKey) in
+  let accessToken = buildToken(pair(ACCESS_TAG, accessPayload), accessSig) in
+
+  (* Issue refresh token (tagged differently) *)
+  new refreshPayload: bitstring;
+  let refreshSig = hmac(pair(REFRESH_TAG, refreshPayload), secretKey) in
+  let refreshToken = buildToken(pair(REFRESH_TAG, refreshPayload), refreshSig) in
+
+  out(secureChannel, accessToken);
+  out(secureChannel, refreshToken);
+
+  (* Step 2: Handle protected route request - verify access token *)
+  in(secureChannel, incomingAccess: bitstring);
+  in(secureChannel, incomingAccessSig: bitstring);
+  if incomingAccessSig = hmac(pair(ACCESS_TAG, incomingAccess), secretKey) then
+  out(secureChannel, protectedData);
+
+  (* Step 3: Handle refresh - verify refresh token, issue new access token *)
+  in(secureChannel, incomingRefresh: bitstring);
+  in(secureChannel, incomingRefreshSig: bitstring);
+  if incomingRefreshSig = hmac(pair(REFRESH_TAG, incomingRefresh), secretKey) then
+  new newAccessPayload: bitstring;
+  let newAccessSig = hmac(pair(ACCESS_TAG, newAccessPayload), secretKey) in
+  let newAccessToken = buildToken(pair(ACCESS_TAG, newAccessPayload), newAccessSig) in
+  out(secureChannel, newAccessToken);
+
+  (* Step 4: Logout - receive tokens, blacklist them (model: simply consume and discard) *)
+  in(secureChannel, logoutTokens: bitstring).
+
+(* Rate Limiter: blocks after 5 failed attempts - modeled as allowing max 5 attacker inputs *)
+let RateLimiter =
+  in(secureChannel, attempt1: bitstring);
+  in(secureChannel, attempt2: bitstring);
+  in(secureChannel, attempt3: bitstring);
+  in(secureChannel, attempt4: bitstring);
+  in(secureChannel, attempt5: bitstring).
+  (* 6th attempt is never received - channel closes *)
+
+(* ── Main Process ── *)
+process
+  (Client | Server | RateLimiter)

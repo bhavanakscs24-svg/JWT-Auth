@@ -1,0 +1,12 @@
+{
+  "name": "jwt-auth-manual",
+  "version": "1.0.0",
+  "description": "JWT Authentication with manual crypto implementation",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
